@@ -12,12 +12,17 @@
 export MSYS_NO_PATHCONV=1
 # Stop the AWS CLI from opening an interactive pager; we want plain stdout.
 export AWS_PAGER=""
-# Hard rule from the brief: Mumbai only. Set it so no command can drift.
-export AWS_DEFAULT_REGION=ap-south-1
+# Hard rule from the brief: ONE region, set here so no command can drift.
+# The brief said ap-south-1 (Mumbai). It had to change to ap-southeast-2
+# (Sydney): this AWS account was created with "Sign up for AWS (new)", which
+# pins a project to one AWS-assigned region and denies every other region with
+# a service control policy we cannot edit. India maps to Sydney, and ap-south-1
+# is not offered at all. Full story: docs/troubleshooting-log.md entry 1.
+export AWS_DEFAULT_REGION=ap-southeast-2
 
 # --- Constants used across scripts ---------------------------------------
 PROJECT_TAG="aws-ops-lab"          # every resource is tagged Project=this
-REGION="ap-south-1"
+REGION="ap-southeast-2"        # see note above; NOT ap-south-1
 
 # Resolve the repo root from this file's location, so scripts work no matter
 # which directory they are called from.
