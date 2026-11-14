@@ -145,3 +145,77 @@ in. Also: a check that can fail *open* is worth testing deliberately. I only
 caught this because I ran the script and read the output instead of assuming it
 worked - I later test the real secret scanner against a planted fake key for
 the same reason.
+
+---
+
+## 3. SSH "Connection refused" straight after launch - it was my own network
+
+**When:** Phase 1 acceptance check, right after the Elastic IP was attached.
+
+**Symptom.** The instance passed both EC2 status checks (`running / ok / ok`),
+but SSH failed instantly:
+
+```
+ssh: connect to host <ELASTIC_IP> port 22: Connection refused
+```
+
+**Why I did not blame the security group.** A security group is a *stateful
+allow-list with no reject* - traffic it does not allow is silently dropped, so
+a wrong security group makes ssh **hang and then time out**. "Connection
+refused" is a TCP RST: something actively said no, immediately. So packets were
+being rejected somewhere, not dropped. That ruled the security group out before
+I changed anything.
+
+**Things I checked first (all fine).**
+
+```
+instance public IP == the Elastic IP     yes
+security group attached                  sg-... aws-ops-lab-sg
+port 22 rule                             45.114.x.x/32  "SSH from Bind"
+console output                           empty (not published yet on a new instance)
+```
+
+**The test that found it.** Instead of testing *my* server again, I tested
+whether this laptop can reach **any** host on port 22:
+
+```
+$ curl -v telnet://github.com:22
+* connect to 4.187.247.160 port 22 failed: Connection refused
+
+$ curl -o /dev/null -w "%{http_code}" https://github.com/
+200
+```
+
+github.com:22 refused as well, while 443 worked. So the block is on my side,
+not in AWS. Widening the test:
+
+| Outbound port | Result |
+|---|---|
+| 22 (SSH) | refused immediately (RST) |
+| 80 (HTTP) | timed out after 8 s (dropped) |
+| 443 (HTTPS) | works |
+
+**Cause.** The network I was on only permits outbound HTTPS. Port 22 is
+actively rejected and port 80 is dropped. Nothing was wrong with the instance
+at all.
+
+**Fix.** Move the laptop to a phone hotspot (mobile data), then re-point the
+security group at the new public IP, because a different network means a
+different address:
+
+```
+bash scripts/update_ssh_ip.sh
+```
+
+**Why this matters beyond "it works now".** Port 80 being blocked too would
+have broken every `curl http://<EIP>/` health check from my laptop - but **not**
+the lab itself: the Grafana Cloud probes reach the site from the public
+internet, so monitoring would have kept reporting the site as healthy while I
+could not open it. That is a real and useful distinction: "I cannot reach it"
+is not the same as "it is down", and the first question on any site-down alert
+is whether the problem is the service or the path to it.
+
+**What I learned.** Refused vs timed out tells you *where* the failure is
+before you touch anything: RST means something answered and rejected, a
+timeout means something dropped it. And when one target fails, test a second,
+known-good target before you start editing your own infrastructure.
