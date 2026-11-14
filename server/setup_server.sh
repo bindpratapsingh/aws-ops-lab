@@ -80,9 +80,23 @@ systemctl reload nginx || systemctl restart nginx
 log "nginx reloaded"
 
 # --- 6. local proof ------------------------------------------------------
+# `systemctl reload nginx` is GRACEFUL: the old worker processes stay alive to
+# finish in-flight requests and only then exit. For a moment after the reload,
+# a request can still be answered by an old worker running the OLD config - we
+# saw exactly that, getting Ubuntu's default page for a second. So poll until
+# the new config is actually serving, instead of asserting on the first reply.
+log "waiting for the new nginx config to take over"
+for i in $(seq 1 10); do
+  if curl -sS --max-time 5 http://127.0.0.1/ 2>/dev/null | grep -q "Status: OK"; then
+    log "new config live after ${i}s"; break
+  fi
+  [[ $i -eq 10 ]] && { log "ERROR: / is not served by the app after 10s"; curl -sS -i http://127.0.0.1/ | head -5; exit 1; }
+  sleep 1
+done
+
 log "local check through nginx:"
 curl -sS -i --max-time 10 http://127.0.0.1/ | head -1
-curl -sS --max-time 10 http://127.0.0.1/ | head -1
+curl -sS --max-time 10 http://127.0.0.1/
 log "local /health:"
 curl -sS --max-time 10 http://127.0.0.1/health; echo
 log "enabled at boot:"

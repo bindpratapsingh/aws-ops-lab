@@ -219,3 +219,99 @@ is whether the problem is the service or the path to it.
 before you touch anything: RST means something answered and rejected, a
 timeout means something dropped it. And when one target fails, test a second,
 known-good target before you start editing your own infrastructure.
+
+---
+
+## 4. Nginx served its default page for one second after reload
+
+**When:** Phase 2, the first run of `setup_server.sh`.
+
+**Symptom.** The script's own check, run immediately after installing the site
+and reloading nginx, printed Ubuntu's default page instead of the app:
+
+```
+[server] local check through nginx:
+HTTP/1.1 200 OK
+<!DOCTYPE html>
+```
+
+Confusingly, `/health` returned the app's JSON correctly in the same run. When
+I logged in a moment later and checked by hand, `/` was perfectly fine:
+
+```
+$ curl -i http://127.0.0.1/
+HTTP/1.1 200 OK
+Server: nginx
+Status: OK - demo service
+```
+
+**Cause.** `systemctl reload nginx` is a **graceful** reload. The master
+process loads the new configuration and starts new workers, but the **old
+workers stay alive** to finish the requests they are already handling and only
+then exit. My check fired in that overlap and was answered by an old worker
+still running the previous config - the one that still had Ubuntu's default
+site enabled.
+
+**Fix.** Don't assert on the first reply after a reload. Poll until the new
+config is actually the one answering:
+
+```bash
+for i in $(seq 1 10); do
+  curl -sS --max-time 5 http://127.0.0.1/ | grep -q "Status: OK" && break
+  [[ $i -eq 10 ]] && { echo "ERROR: / not served by the app"; exit 1; }
+  sleep 1
+done
+```
+
+On the next run it reported `new config live after 1s`.
+
+**What I learned.** A graceful reload is a feature - it is why nginx can pick
+up a new config with zero dropped requests - but it means "reload returned" is
+not the same as "the new config is serving every request". Any check that runs
+straight after a deploy has to wait for the new state, or it will lie to you in
+both directions: a false failure here, and a false success if I had been
+checking that something was *removed*.
+
+---
+
+## 5. curl returned HTTP 200 but exited non-zero on Git Bash
+
+**When:** Phase 2 reboot test, while polling for the site to come back.
+
+**Symptom.** The poller printed `http=200000` and never stopped, even though
+the site was clearly back:
+
+```
+t+19s  http=000000
+t+25s  http=200000     <- site IS up, but the loop did not break
+```
+
+The test was `[[ "$CODE" == "200" ]]`, and `CODE` was `200000`.
+
+**Cause.** The command was:
+
+```bash
+CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$URL" || echo 000)
+```
+
+curl fetched the page, wrote `200` to stdout from `-w`, and then exited with
+code **23** ("failed writing body") because of how `-o /dev/null` behaves in
+this Git Bash build on Windows. A non-zero exit triggered the `|| echo 000`,
+which appended `000` to the `200` already captured.
+
+**Fix.** Treat the HTTP code as the source of truth and stop inferring success
+from curl's exit status - keep them separate:
+
+```bash
+CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 "$URL" 2>/dev/null)
+CODE=${CODE:-000}        # empty only if curl produced nothing at all
+```
+
+`scripts/health_check.sh` is written this way for the same reason.
+
+**What I learned.** `||` on a command substitution appends to the output
+instead of replacing it, which quietly corrupts the value. And an exit status
+and an HTTP status are two different facts: curl exits non-zero for transport
+problems, and a 500 is a perfectly successful transport. Mixing them up is how
+a monitoring script ends up reporting the wrong thing - exactly the bug you
+least want in a tool whose whole job is telling you whether something is up.
