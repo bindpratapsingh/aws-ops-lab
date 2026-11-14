@@ -1,0 +1,6 @@
+# Normalise all text files to LF in the repo so files copied to the Linux
+# server never carry Windows CR characters (bash breaks on them).
+* text=auto eol=lf
+
+# PowerShell is the one exception: it stays CRLF for Windows.
+*.ps1 text eol=crlf

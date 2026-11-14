@@ -1,0 +1,23 @@
+# --- Secrets and credentials: never commit ---
+*.pem
+*.csv
+.aws/
+infra/state.env
+
+# --- Local-only working files (brief + progress + final report) ---
+CLAUDE.md
+PROGRESS.md
+FINAL_REPORT.md
+
+# --- Raw, unsanitized evidence: sanitized excerpts go in docs/ instead ---
+evidence-raw/
+docs/screenshots-raw/
+
+# --- OS / editor noise ---
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+__pycache__/
+*.pyc
+venv/
